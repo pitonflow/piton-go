@@ -17,7 +17,7 @@ Go records the resolved version in go.mod. No server checkout or database is nee
 
 ## Run a worker
 
-Create a key with client and worker scopes in a test workspace and export it as
+Create a key with the `workflow` scope in a test workspace and export it as
 `PITON_API_KEY`. Save this as main.go and run `go run .`. The first call schedules
 a timer. The next call reads the saved checkpoint. Stop the worker with Ctrl+C.
 

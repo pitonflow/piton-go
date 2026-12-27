@@ -25,6 +25,9 @@ func TestClientRegisterStartPollAndReport(t *testing.T) {
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
+		if got := r.UserAgent(); got != "Piton-Go-SDK/0.0.0-dev" {
+			t.Errorf("%s %s User-Agent = %q", r.Method, r.URL.Path, got)
+		}
 		authHeaders = append(authHeaders, r.Header.Get("Authorization"))
 		mu.Unlock()
 

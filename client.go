@@ -20,6 +20,33 @@ import (
 	"time"
 )
 
+var sdkUserAgent = func() string {
+	info, _ := debug.ReadBuildInfo()
+	return "Piton-Go-SDK/" + sdkVersion(info)
+}()
+
+// Use the SDK dependency's version, never the host application's version or a local path.
+func sdkVersion(info *debug.BuildInfo) string {
+	const dev = "0.0.0-dev"
+	if info == nil {
+		return dev
+	}
+	path := reflect.TypeOf(Client{}).PkgPath()
+	for _, dep := range info.Deps {
+		if dep.Path != path {
+			continue
+		}
+		if dep.Replace != nil {
+			dep = dep.Replace
+		}
+		if strings.HasPrefix(dep.Version, "v") {
+			return strings.TrimPrefix(dep.Version, "v")
+		}
+		break
+	}
+	return dev
+}
+
 // StepContext carries the read-only input, accumulated outputs, and optional
 // checkpoint for a single remote step execution.
 type StepContext struct {
@@ -859,6 +886,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, body any, out 
 	if err != nil {
 		return err
 	}
+	req.Header.Set("User-Agent", sdkUserAgent)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
