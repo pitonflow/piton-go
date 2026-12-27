@@ -300,6 +300,9 @@ func (c *Client) RegisterWorkflow(ctx context.Context, wf Workflow) error {
 	if wf.Type == "" || len(wf.Steps) == 0 {
 		return errors.New("piton/sdk: workflow type and steps are required")
 	}
+	if err := checkDefinition(wf); err != nil {
+		return err
+	}
 	type stepSpec struct {
 		Name      string   `json:"name"`
 		DependsOn []string `json:"depends_on,omitempty"`
@@ -379,6 +382,9 @@ func (c *Client) RegisterWorkflow(ctx context.Context, wf Workflow) error {
 
 // SetAlias points a mutable alias (such as "default" or "canary") of wfType to an existing version.
 func (c *Client) SetAlias(ctx context.Context, wfType, alias, version string) error {
+	if err := checkTarget(wfType, version, alias); err != nil {
+		return err
+	}
 	return c.doJSON(ctx, http.MethodPut, fmt.Sprintf("/api/v1/workflows/%s/aliases/%s", url.PathEscape(wfType), url.PathEscape(alias)), map[string]any{
 		"version": version,
 	}, nil)
@@ -431,11 +437,17 @@ func WithAlias(alias string) StartOption {
 // map[string]any, a struct or nil. If c registered the workflow with a typed step, an input
 // that does not fit fails with an InputError before anything is sent.
 func (c *Client) StartWorkflow(ctx context.Context, wfType, workflowKey string, input any, opts ...StartOption) (string, bool, error) {
+	if err := checkText("workflow_key", workflowKey, MaxWorkflowKey); err != nil {
+		return "", false, err
+	}
 	var cfg startOptions
 	for _, opt := range opts {
 		if opt != nil {
 			opt(&cfg)
 		}
+	}
+	if err := checkTarget(wfType, cfg.version, cfg.alias); err != nil {
+		return "", false, err
 	}
 	object, err := toObject(input)
 	if err != nil {
@@ -519,6 +531,9 @@ func (c *Client) DeliverSignal(ctx context.Context, workflowID, signalType, wait
 	for _, option := range options {
 		option(&opts)
 	}
+	if err := checkSignal(signalType, waitKey, opts.id); err != nil {
+		return false, err
+	}
 	body := map[string]any{
 		"signal_type": signalType,
 		"wait_key":    waitKey,
@@ -577,6 +592,9 @@ func (c *Client) RunWorker(ctx context.Context, concurrency int) error {
 		pollDefs = append(pollDefs, item)
 	}
 	c.mu.RUnlock()
+	if len(wfTypes) > MaxWorkflowTypes || len(pollDefs) > MaxDefinitions {
+		return fmt.Errorf("piton: worker exceeds poll limit of %d definitions", min(MaxWorkflowTypes, MaxDefinitions))
+	}
 	if len(wfTypes) == 0 {
 		return errors.New("piton/sdk: no workflows registered")
 	}
@@ -649,6 +667,10 @@ func (c *Client) pollLoop(ctx context.Context, workerID int, wfTypes []string, p
 // executeTask runs a step and reports what became of it. The report is sent even if ctx ends,
 // so that finished work is not lost when the worker stops.
 func (c *Client) executeTask(ctx context.Context, task *polledTask) {
+	if checkText("claim_token", task.ClaimToken, MaxClaimToken) != nil {
+		c.log().Error("invalid_claim_token_length")
+		return
+	}
 	timeout := time.Duration(task.TimeoutMS) * time.Millisecond
 	if timeout <= 0 {
 		timeout = 30 * time.Second
@@ -759,6 +781,9 @@ func (c *Client) runStep(ctx context.Context, task *polledTask) (action map[stri
 	}
 
 	if dir, ok := result.(*Directive); ok && dir != nil {
+		if dir.sleepMS < 0 || dir.sleepMS > MaxSleepMS || dir.pollFallbackMS < 0 || dir.pollFallbackMS > MaxPollFallbackMS || checkSignal(dir.signalType, dir.waitKey, "") != nil {
+			return failedReport(true)
+		}
 		wireCheckpoint, err := c.encodeValue(dir.checkpoint)
 		if err != nil {
 			return failedReport(true)

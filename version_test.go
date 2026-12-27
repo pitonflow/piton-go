@@ -111,8 +111,8 @@ func TestV1EscapedSegmentsAndRunWire(t *testing.T) {
 		switch r.URL.Path {
 		case "/api/v1/runs":
 			writeOK(w, json.RawMessage(`{"run_id":"run-1","activated":true}`))
-		case "/api/v1/runs/id/part":
-			writeOK(w, json.RawMessage(`{"run":{"run_id":"id/part"},"attempts":[]}`))
+		case "/api/v1/runs/id/part?":
+			writeOK(w, json.RawMessage(`{"run":{"run_id":"id/part?"},"attempts":[]}`))
 		default:
 			writeOK(w, json.RawMessage(`{}`))
 		}
@@ -120,20 +120,20 @@ func TestV1EscapedSegmentsAndRunWire(t *testing.T) {
 	defer srv.Close()
 
 	client := sdk.NewTestClient(srv.URL, "key")
-	if err := client.SetAlias(context.Background(), "order/blue", "canary?", "v2"); err != nil {
+	if err := client.SetAlias(context.Background(), "order/blue", "canary.v1", "v1.2.0+build.3"); err != nil {
 		t.Fatal(err)
 	}
-	id, _, err := client.StartWorkflow(context.Background(), "order/blue", "business/key", nil)
+	id, _, err := client.StartWorkflow(context.Background(), "订单处理", "order/2026/客户 A#123", nil)
 	if err != nil || id != "run-1" {
 		t.Fatalf("start = %q, %v", id, err)
 	}
-	if _, err := client.GetWorkflow(context.Background(), "id/part"); err != nil {
+	if _, err := client.GetWorkflow(context.Background(), "id/part?"); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{
-		"PUT /api/v1/workflows/order%2Fblue/aliases/canary%3F",
+		"PUT /api/v1/workflows/order%2Fblue/aliases/canary.v1",
 		"POST /api/v1/runs",
-		"GET /api/v1/runs/id%2Fpart",
+		"GET /api/v1/runs/id%2Fpart%3F",
 	}
 	for i, path := range want {
 		if paths[i] != path {
