@@ -5,12 +5,10 @@ Go standard library. Tests also use testify.
 
 ## Install
 
-With access to the private repository, configure Git to authenticate with GitHub.
-Include `github.com/pitonflow/*` in `GOPRIVATE` to bypass public module proxies.
 In your application's Go module, run:
 
 ```sh
-GOPRIVATE=github.com/pitonflow/* go get github.com/pitonflow/piton-go@main
+go get github.com/pitonflow/piton-go@main
 ```
 
 Go records the resolved version in go.mod. No server checkout or database is needed.
@@ -141,3 +139,7 @@ String lengths count Unicode code points before trimming. Dependency names follo
 Workflow types and step names allow multilingual text, internal spaces and punctuation except angle brackets. Versions allow `[A-Za-z0-9_.+-]`, aliases allow `[A-Za-z0-9_.-]`. `workflow_key`, `signal_id` and `wait_key` accept visible characters and internal spaces, e.g. `order/2026/12345`. Do not pad names or keys with spaces. Metadata rejects control, zero-width and bidi formatting characters. Descriptions allow LF and CRLF. JSON payloads retain their content.
 
 <!-- end limits -->
+
+## License
+
+[MIT](LICENSE)
