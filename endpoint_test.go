@@ -12,10 +12,13 @@ func TestClientEndpoints(t *testing.T) {
 	if hosted.baseURL != "https://pitonflow.com" || hosted.apiKey != "ptn_test" {
 		t.Fatal("unexpected hosted configuration")
 	}
-	local := NewClientAt("http://localhost:8080/proxy/api/v1/", "key")
-	if local.baseURL != "http://localhost:8080/proxy" || local.apiKey != "key" {
-		t.Fatal("explicit endpoint lost its prefix")
-	}
+}
+
+// NewTestClient is compiled only into SDK tests.
+func NewTestClient(origin, key string) *Client {
+	c := NewClient(key)
+	c.baseURL = origin
+	return c
 }
 
 func TestSDKVersion(t *testing.T) {

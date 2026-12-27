@@ -30,7 +30,7 @@ func TestHeartbeatStopsWhenStepTimeoutExpires(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := NewClientAt(srv.URL, "ptn_key")
+	c := NewTestClient(srv.URL, "ptn_key")
 	c.heartbeatInterval = 15 * time.Millisecond
 
 	releaseHandler := make(chan struct{})
@@ -75,7 +75,7 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestInFlightHeartbeatStopsBeforeReport(t *testing.T) {
-	c := NewClientAt("http://piton.test", "")
+	c := NewTestClient("http://piton.test", "")
 	c.heartbeatInterval = 5 * time.Millisecond
 
 	heartbeatStarted := make(chan struct{})
@@ -127,7 +127,7 @@ func TestInFlightHeartbeatStopsBeforeReport(t *testing.T) {
 }
 
 func TestSetLoggerAndPayloadCodecAreConcurrencySafe(t *testing.T) {
-	c := NewClientAt("http://piton.test", "")
+	c := NewTestClient("http://piton.test", "")
 	var wg sync.WaitGroup
 	for range 4 {
 		wg.Add(1)

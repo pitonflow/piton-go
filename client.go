@@ -12,8 +12,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"os"
 	"reflect"
+	"regexp"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -113,7 +113,7 @@ type ActivityFunc func(ctx context.Context, sc *StepContext) (any, error)
 // Directive allows an ActivityFunc to return durable control-flow instructions
 // (Sleep, WaitForSignal, Yield) instead of completing the step.
 type Directive struct {
-	outcome        string
+	action         string
 	checkpoint     any
 	sleepMS        int64
 	signalType     string
@@ -125,7 +125,7 @@ type Directive struct {
 // Sleep suspends the step for delay without holding a worker or consuming retries.
 func Sleep(delay time.Duration, checkpoint any) *Directive {
 	return &Directive{
-		outcome:    "sleep",
+		action:     "sleep",
 		sleepMS:    delay.Milliseconds(),
 		checkpoint: checkpoint,
 	}
@@ -137,7 +137,7 @@ func WaitForSignal(signalType, waitKey string, generation int64, checkpoint any)
 		generation = 1
 	}
 	return &Directive{
-		outcome:    "wait_signal",
+		action:     "wait_signal",
 		signalType: signalType,
 		waitKey:    waitKey,
 		generation: generation,
@@ -148,7 +148,7 @@ func WaitForSignal(signalType, waitKey string, generation int64, checkpoint any)
 // Yield checkpoints progress and immediately releases the claim for re-entry.
 func Yield(checkpoint any) *Directive {
 	return &Directive{
-		outcome:    "yield",
+		action:     "yield",
 		checkpoint: checkpoint,
 	}
 }
@@ -189,13 +189,11 @@ type Workflow struct {
 	Description string
 }
 
-// Client connects an external application to Piton Control Plane over HTTPS
+// Client connects an external application to https://pitonflow.com
 // using a workspace-bound Bearer API key (zero database dependency).
 type Client struct {
-	baseURL           string
-	apiKey            string
+	*clientEndpoint
 	workerID          string
-	hostname          string
 	httpClient        *http.Client
 	heartbeatInterval time.Duration
 	logger            *slog.Logger
@@ -207,26 +205,36 @@ type Client struct {
 	inputs    map[string]reflect.Type // of the workflows with typed steps
 }
 
-// NewClient connects to the hosted Piton service using a workspace API key.
-func NewClient(apiKey string) *Client {
-	return NewClientAt("https://pitonflow.com", apiKey)
+// Store credentials behind a pointer so formatting a dereferenced Client or
+// an unexported field cannot expand the key when fmt bypasses String.
+type clientEndpoint struct {
+	baseURL string
+	apiKey  string
 }
 
-// NewClientAt connects to a self-hosted or test server. The URL may include a proxy prefix.
-func NewClientAt(baseURL, apiKey string) *Client {
-	host, _ := os.Hostname()
-	if host == "" {
-		host = "unknown"
-	}
-	var rnd [4]byte
+// String omits credentials, the endpoint and worker state.
+func (*Client) String() string { return "piton.Client{redacted}" }
+
+// GoString keeps %#v from expanding private fields.
+func (c *Client) GoString() string { return c.String() }
+
+// LogValue gives text and JSON slog handlers the same safe representation.
+func (c *Client) LogValue() slog.Value { return slog.StringValue(c.String()) }
+
+// NewClient connects to the hosted Piton service using a workspace API key.
+func NewClient(apiKey string) *Client {
+	var rnd [16]byte
 	_, _ = rand.Read(rnd[:])
 	return &Client{
-		baseURL:  strings.TrimSuffix(strings.TrimSuffix(strings.TrimRight(baseURL, "/"), "/api/v1"), "/api"),
-		apiKey:   strings.TrimSpace(apiKey),
-		workerID: fmt.Sprintf("go-%s-%s", host, hex.EncodeToString(rnd[:])),
-		hostname: host,
+		clientEndpoint: &clientEndpoint{
+			baseURL: "https://pitonflow.com",
+			apiKey:  strings.TrimSpace(apiKey),
+		},
+		workerID: "go-" + hex.EncodeToString(rnd[:]),
 		httpClient: &http.Client{
 			Timeout: 35 * time.Second,
+			// Never forward a workspace key or replay a workflow body at a redirect target.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 		heartbeatInterval: 20 * time.Second,
 		logger:            slog.Default(),
@@ -258,6 +266,25 @@ func (c *Client) log() *slog.Logger {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.logger
+}
+
+var logRequestID = regexp.MustCompile(`^req_[A-Za-z0-9]{1,64}$`)
+
+// Keep raw errors, URLs and response bodies out of automatic worker logs.
+// Callers still receive the original error for their own diagnostics.
+func workerLogFields(err error) []any {
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr == nil {
+		return nil
+	}
+	fields := []any{"status", apiErr.Status}
+	if apiErr.Code != 0 {
+		fields = append(fields, "code", int(apiErr.Code))
+	}
+	if logRequestID.MatchString(apiErr.RequestID) {
+		fields = append(fields, "request_id", apiErr.RequestID)
+	}
+	return fields
 }
 
 func (c *Client) payloadCodec() PayloadCodec {
@@ -554,7 +581,7 @@ func (c *Client) RunWorker(ctx context.Context, concurrency int) error {
 		return errors.New("piton/sdk: no workflows registered")
 	}
 
-	c.log().Info("piton remote worker started", "url", c.baseURL, "types", wfTypes, "concurrency", concurrency)
+	c.log().Info("worker_started", "concurrency", concurrency)
 	var wg sync.WaitGroup
 	for i := range concurrency {
 		wg.Add(1)
@@ -597,7 +624,6 @@ func (c *Client) pollLoop(ctx context.Context, workerID int, wfTypes []string, p
 			"lease_ms":       60_000,
 			"wait_ms":        15_000,
 			"worker_id":      c.workerID,
-			"hostname":       c.hostname,
 			"sdk":            "go",
 		}
 		err := c.doJSON(ctx, http.MethodPost, "/api/v1/workers/poll", body, &resp)
@@ -605,7 +631,7 @@ func (c *Client) pollLoop(ctx context.Context, workerID int, wfTypes []string, p
 			if ctx.Err() != nil {
 				return
 			}
-			c.log().Warn("poll error", "worker", workerID, "error", err)
+			c.log().Warn("poll_failed", append(workerLogFields(err), "worker", workerID)...)
 			select {
 			case <-ctx.Done():
 				return
@@ -691,30 +717,29 @@ func (c *Client) renewLease(stepCtx context.Context, task *polledTask) (stop fun
 	}
 }
 
-// runStep calls the handler of the step and returns the outcome to report. A panic in the
+// runStep calls the handler of the step and returns the action to report. A panic in the
 // handler or the codec fails the step like an error, instead of ending the whole worker.
-func (c *Client) runStep(ctx context.Context, task *polledTask) (outcome map[string]any) {
-	defer func() {
-		if p := recover(); p != nil {
-			c.log().Error("step panicked", "workflow_id", task.WorkflowID, "workflow_type", task.WorkflowType,
-				"step", task.StepName, "panic", p, "stack", string(debug.Stack()))
-			outcome = failedOutcome(fmt.Errorf("step panicked: %v", p), false)
-		}
-	}()
-
+func (c *Client) runStep(ctx context.Context, task *polledTask) (action map[string]any) {
 	c.mu.RLock()
 	handler := c.workflows[task.WorkflowType][task.StepName]
 	c.mu.RUnlock()
+	defer func() {
+		if p := recover(); p != nil {
+			c.log().Error("step_panicked")
+			action = failedReport(false)
+		}
+	}()
+
 	if handler == nil {
-		return failedOutcome(fmt.Errorf("no local handler registered for %s.%s", task.WorkflowType, task.StepName), false)
+		return failedReport(false)
 	}
 
 	input, output, checkpoint, err := c.decodeTaskPayloads(task)
 	if err != nil {
-		return failedOutcome(err, true)
+		return failedReport(true)
 	}
 	if err := c.decodeResume(task.Resume); err != nil {
-		return failedOutcome(err, true)
+		return failedReport(true)
 	}
 
 	result, err := handler(ctx, &StepContext{
@@ -730,16 +755,16 @@ func (c *Client) runStep(ctx context.Context, task *polledTask) (outcome map[str
 	})
 	if err != nil {
 		var nr nonRetryableError
-		return failedOutcome(err, errors.As(err, &nr))
+		return failedReport(errors.As(err, &nr))
 	}
 
 	if dir, ok := result.(*Directive); ok && dir != nil {
 		wireCheckpoint, err := c.encodeValue(dir.checkpoint)
 		if err != nil {
-			return failedOutcome(err, true)
+			return failedReport(true)
 		}
 		return map[string]any{
-			"outcome":          dir.outcome,
+			"action":           dir.action,
 			"checkpoint":       wireCheckpoint,
 			"sleep_ms":         dir.sleepMS,
 			"signal_type":      dir.signalType,
@@ -750,13 +775,13 @@ func (c *Client) runStep(ctx context.Context, task *polledTask) (outcome map[str
 	}
 	wireOutput, err := c.encodeValue(result)
 	if err != nil {
-		return failedOutcome(err, true)
+		return failedReport(true)
 	}
-	return map[string]any{"outcome": "completed", "output": wireOutput}
+	return map[string]any{"action": "complete", "output": wireOutput}
 }
 
-func failedOutcome(err error, nonRetryable bool) map[string]any {
-	return map[string]any{"outcome": "failed", "error": err.Error(), "non_retryable": nonRetryable}
+func failedReport(nonRetryable bool) map[string]any {
+	return map[string]any{"action": "fail", "non_retryable": nonRetryable}
 }
 
 func (c *Client) encodeValue(val any) (any, error) {
@@ -867,7 +892,7 @@ func (c *Client) decodeWorkflowDetail(detail map[string]any) error {
 
 func (c *Client) report(ctx context.Context, payload map[string]any) error {
 	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/workers/report", payload, nil); err != nil {
-		c.log().Error("report step outcome failed", "error", err)
+		c.log().Error("report_failed", workerLogFields(err)...)
 		return err
 	}
 	return nil
@@ -899,6 +924,10 @@ func (c *Client) doJSON(ctx context.Context, method, path string, body any, out 
 		return err
 	}
 	defer func() { _ = res.Body.Close() }()
+
+	if res.StatusCode >= 300 && res.StatusCode < 400 {
+		return &APIError{Method: method, Path: path, Status: res.StatusCode, Body: "redirect refused; configure the final Piton URL"}
+	}
 
 	raw, err := io.ReadAll(res.Body)
 	if err != nil {

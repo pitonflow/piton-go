@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	sdk "github.com/pitonflow/piton-go"
@@ -25,14 +24,14 @@ func TestAPIError(t *testing.T) {
 	}{
 		{
 			"known code", `{"code":15001,"request_id":"req_abc","reason":"run.not_found","message":"run not found: w","ttl":1,"data":{}}`, 200,
-			sdk.APIError{Code: sdk.CodeRunNotFound, Message: "run not found: w"}, "(code 15001)",
+			sdk.APIError{Code: sdk.CodeRunNotFound, Message: "run not found: w"}, "piton api HTTP 200 code 15001 request_id req_abc",
 		},
 		{
-			"fields", `{"code":10003,"message":"validation failed","ttl":1,"data":{"errors":[{"field":"body.type","message":"required"}]}}`, 200,
-			sdk.APIError{Code: sdk.CodeValidationFailed, Message: "validation failed; body.type: required"}, "body.type: required",
+			"fields", `{"code":10003,"request_id":"req_bad\nprivate","message":"validation failed","ttl":1,"data":{"errors":[{"field":"body.type","message":"required"}]}}`, 200,
+			sdk.APIError{Code: sdk.CodeValidationFailed, Message: "validation failed; body.type: required"}, "piton api HTTP 200 code 10003",
 		},
-		{"proxy", "<html>bad gateway</html>", 502, sdk.APIError{}, "bad gateway"},
-		{"not Piton", "<html>hello</html>", 200, sdk.APIError{}, "hello"},
+		{"proxy", "<html>bad gateway</html>", 502, sdk.APIError{}, "piton api HTTP 502"},
+		{"not Piton", "<html>hello</html>", 200, sdk.APIError{}, "piton api HTTP 200"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -40,7 +39,7 @@ func TestAPIError(t *testing.T) {
 				_, _ = w.Write([]byte(tc.body))
 			}))
 			defer srv.Close()
-			_, err := sdk.NewClientAt(srv.URL, "").GetWorkflow(t.Context(), "w")
+			_, err := sdk.NewTestClient(srv.URL, "").GetWorkflow(t.Context(), "w")
 			var got *sdk.APIError
 			if !errors.As(err, &got) {
 				t.Fatalf("err = %v, want *APIError", err)
@@ -51,8 +50,8 @@ func TestAPIError(t *testing.T) {
 			if got.Status != tc.status || got.Code != tc.want.Code || got.Message != tc.want.Message {
 				t.Errorf("got %+v", got)
 			}
-			if !strings.Contains(err.Error(), tc.text) {
-				t.Errorf("text = %q, want %q in it", err, tc.text)
+			if got.Body != tc.body || err.Error() != tc.text {
+				t.Errorf("text = %q, want %q", err, tc.text)
 			}
 		})
 	}

@@ -26,7 +26,7 @@ type source struct {
 type brief struct {
 	common
 	Topic   string            `json:"topic" description:"What to research"`
-	Pages   uint              `json:"pages,omitempty"`
+	Pages   uint              `json:"pages,omitempty" default:"private-default"`
 	Due     *time.Time        `json:"due"`
 	Sources []source          `json:"sources,omitempty"`
 	Labels  map[string]string `json:"labels,omitzero"`
@@ -121,7 +121,7 @@ func TestTypedWorkflow(t *testing.T) {
 		_, _ = w.Write([]byte(`{"code":0,"message":"ok","ttl":1,"data":{"id":"w","activated":true}}`))
 	}))
 	defer srv.Close()
-	ctx, client := context.Background(), NewClientAt(srv.URL, "key")
+	ctx, client := context.Background(), NewTestClient(srv.URL, "key")
 	takes := func(activity any) Step { return Step{Name: "s", Activity: activity, Description: "Do it"} }
 	typed := Typed(func(context.Context, source, *StepContext) (any, error) { return nil, nil })
 

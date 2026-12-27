@@ -17,16 +17,12 @@ type order struct {
 }
 
 // Example external service connecting to a Piton server
-// using only PITON_URL and PITON_API_KEY (no direct Postgres access needed).
+// using only PITON_API_KEY (no direct Postgres access needed).
 //
 // Usage:
 //
-//	PITON_URL=http://localhost:8080 PITON_API_KEY=ptn_... go run ./examples/remote-worker
+//	go run ./examples/remote-worker
 func main() {
-	baseURL := os.Getenv("PITON_URL")
-	if baseURL == "" {
-		baseURL = "http://localhost:8080"
-	}
 	apiKey := os.Getenv("PITON_API_KEY")
 	if apiKey == "" {
 		fmt.Fprintln(os.Stderr, "PITON_API_KEY is required (create one in Piton Console -> API Keys)")
@@ -36,7 +32,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	client := sdk.NewClientAt(baseURL, apiKey)
+	client := sdk.NewClient(apiKey)
 
 	if err := client.RegisterWorkflow(ctx, sdk.Workflow{
 		Type:        "order_pipeline",

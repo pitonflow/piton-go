@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"sync"
 	"testing"
 	"time"
@@ -20,6 +21,7 @@ func TestClientRegisterStartPollAndReport(t *testing.T) {
 		startedBody map[string]any
 		reports     []map[string]any
 		pollCount   int
+		workerID    string
 		authHeaders []string
 	)
 
@@ -63,6 +65,17 @@ func TestClientRegisterStartPollAndReport(t *testing.T) {
 
 		case "/api/v1/workers/poll":
 			mu.Lock()
+			if _, present := body["hostname"]; present {
+				t.Error("poll must omit hostname")
+			}
+			id, _ := body["worker_id"].(string)
+			if matched, _ := regexp.MatchString("^go-[0-9a-f]{32}$", id); !matched {
+				t.Error("expected an opaque Go worker ID")
+			}
+			if pollCount > 0 && id != workerID {
+				t.Error("worker ID changed between polls")
+			}
+			workerID = id
 			pollCount++
 			n := pollCount
 			mu.Unlock()
@@ -89,7 +102,7 @@ func TestClientRegisterStartPollAndReport(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	client := sdk.NewClientAt(srv.URL, "ptn_test_key")
+	client := sdk.NewTestClient(srv.URL, "ptn_test_key")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -163,13 +176,13 @@ func TestClientRegisterStartPollAndReport(t *testing.T) {
 			t.Fatalf("report must name run_id, got %v", report)
 		}
 	}
-	if reports[0]["outcome"] != "completed" {
-		t.Errorf("report[0] outcome = %v, want completed", reports[0]["outcome"])
+	if reports[0]["action"] != "complete" {
+		t.Errorf("report[0] action = %v, want complete", reports[0]["action"])
 	}
-	if reports[1]["outcome"] != "wait_signal" || reports[1]["signal_type"] != "approval" {
+	if reports[1]["action"] != "wait_signal" || reports[1]["signal_type"] != "approval" {
 		t.Errorf("report[1] = %v, want wait_signal", reports[1])
 	}
-	if reports[2]["outcome"] != "failed" || reports[2]["non_retryable"] != true {
+	if reports[2]["action"] != "fail" || reports[2]["non_retryable"] != true || reports[2]["error"] != nil {
 		t.Errorf("report[2] = %v, want non_retryable failed", reports[2])
 	}
 	for _, h := range authHeaders {
@@ -214,7 +227,7 @@ func TestPanicFailsOnlyItsStep(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	client := sdk.NewClientAt(srv.URL, "")
+	client := sdk.NewTestClient(srv.URL, "")
 	if err := client.RegisterWorkflow(ctx, sdk.Workflow{Type: "t", Steps: []sdk.Step{
 		{Name: "explode", Activity: func(context.Context, *sdk.StepContext) (any, error) { panic("boom") }},
 		{Name: "work", Activity: func(context.Context, *sdk.StepContext) (any, error) { return "done", nil }},
@@ -229,13 +242,13 @@ func TestPanicFailsOnlyItsStep(t *testing.T) {
 		t.Fatalf("reports = %v, want one for each step", reports)
 	}
 	first := reports[0]
-	if first["outcome"] != "failed" || first["error"] != "step panicked: boom" || first["non_retryable"] != false {
+	if first["action"] != "fail" || first["error"] != nil || first["non_retryable"] != false {
 		t.Errorf("report of the panic = %v, want a failure that can be retried", first)
 	}
 	if first["run_id"] != "wf-1" || first["claim_token"] != "tok" || first["step_index"] != float64(3) {
 		t.Errorf("report of the panic = %v, want it to name the step", first)
 	}
-	if reports[1]["outcome"] != "completed" || reports[1]["output"] != "done" {
+	if reports[1]["action"] != "complete" || reports[1]["output"] != "done" {
 		t.Errorf("next report = %v, want completed", reports[1])
 	}
 }

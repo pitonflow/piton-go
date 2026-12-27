@@ -58,7 +58,7 @@ func TestClientVersionedRegisterPollStartAndAlias(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	client := sdk.NewClientAt(srv.URL, "ptn_key")
+	client := sdk.NewTestClient(srv.URL, "ptn_key")
 	promote := false
 	err := client.RegisterWorkflow(ctx, sdk.Workflow{
 		Type:    "order",
@@ -101,7 +101,7 @@ func TestClientVersionedRegisterPollStartAndAlias(t *testing.T) {
 	}
 }
 
-func TestV1PrefixEscapedSegmentsAndRunWire(t *testing.T) {
+func TestV1EscapedSegmentsAndRunWire(t *testing.T) {
 	var paths []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		paths = append(paths, r.Method+" "+r.URL.EscapedPath())
@@ -109,9 +109,9 @@ func TestV1PrefixEscapedSegmentsAndRunWire(t *testing.T) {
 			t.Error("SDK must not send X-Tenant-ID")
 		}
 		switch r.URL.Path {
-		case "/proxy/api/v1/runs":
+		case "/api/v1/runs":
 			writeOK(w, json.RawMessage(`{"run_id":"run-1","activated":true}`))
-		case "/proxy/api/v1/runs/id/part":
+		case "/api/v1/runs/id/part":
 			writeOK(w, json.RawMessage(`{"run":{"run_id":"id/part"},"attempts":[]}`))
 		default:
 			writeOK(w, json.RawMessage(`{}`))
@@ -119,7 +119,7 @@ func TestV1PrefixEscapedSegmentsAndRunWire(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	client := sdk.NewClientAt(srv.URL+"/proxy/api/v1", "key")
+	client := sdk.NewTestClient(srv.URL, "key")
 	if err := client.SetAlias(context.Background(), "order/blue", "canary?", "v2"); err != nil {
 		t.Fatal(err)
 	}
@@ -131,9 +131,9 @@ func TestV1PrefixEscapedSegmentsAndRunWire(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
-		"PUT /proxy/api/v1/workflows/order%2Fblue/aliases/canary%3F",
-		"POST /proxy/api/v1/runs",
-		"GET /proxy/api/v1/runs/id%2Fpart",
+		"PUT /api/v1/workflows/order%2Fblue/aliases/canary%3F",
+		"POST /api/v1/runs",
+		"GET /api/v1/runs/id%2Fpart",
 	}
 	for i, path := range want {
 		if paths[i] != path {

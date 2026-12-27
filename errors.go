@@ -36,10 +36,14 @@ type APIError struct {
 }
 
 func (e *APIError) Error() string {
-	if e.Code == 0 {
-		return fmt.Sprintf("piton api %s %s (%d): %s", e.Method, e.Path, e.Status, e.Body)
+	text := fmt.Sprintf("piton api HTTP %d", e.Status)
+	if e.Code != 0 {
+		text += fmt.Sprintf(" code %d", e.Code)
 	}
-	return fmt.Sprintf("piton api %s %s (code %d): %s", e.Method, e.Path, e.Code, e.Message)
+	if logRequestID.MatchString(e.RequestID) {
+		text += " request_id " + e.RequestID
+	}
+	return text
 }
 
 // parseResponse returns the data of a successful response, and an *APIError for any other.

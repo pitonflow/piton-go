@@ -138,7 +138,7 @@ func TestClientE2EEncryptsAndDecryptsPayloads(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	client := sdk.NewClientAt(srv.URL, "ptn_e2e_key")
+	client := sdk.NewTestClient(srv.URL, "ptn_e2e_key")
 	client.SetPayloadCodec(codec)
 
 	ctx, cancel := context.WithCancel(context.Background())
