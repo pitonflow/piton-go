@@ -17,7 +17,7 @@ type order struct {
 }
 
 // Example external service connecting to a Piton server
-// using only PITON_API_KEY (no direct Postgres access needed).
+// using only PITON_API_KEY.
 //
 // Usage:
 //

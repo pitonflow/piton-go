@@ -11,7 +11,7 @@ In your application's Go module, run:
 go get github.com/pitonflow/piton-go@main
 ```
 
-Go records the resolved version in go.mod. No server checkout or database is needed.
+Go records the resolved version in go.mod.
 
 ## Run a worker
 

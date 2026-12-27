@@ -19,7 +19,7 @@ const (
 )
 
 // PayloadCodec encrypts/decrypts workflow inputs, step outputs, and checkpoints
-// on the client side so Piton Control Plane and PostgreSQL only store ciphertext.
+// on the client side so only ciphertext is sent to Piton.
 type PayloadCodec interface {
 	Encode(value any) (any, error)
 	Decode(value any) (any, error)

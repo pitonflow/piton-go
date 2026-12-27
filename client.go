@@ -190,7 +190,7 @@ type Workflow struct {
 }
 
 // Client connects an external application to https://pitonflow.com
-// using a workspace-bound Bearer API key (zero database dependency).
+// using a workspace-bound Bearer API key.
 type Client struct {
 	*clientEndpoint
 	workerID          string
